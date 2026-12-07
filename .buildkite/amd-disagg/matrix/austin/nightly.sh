@@ -9,8 +9,9 @@
 # logs go to $MX_WORK/runs/<run>, and runs/latest points there. <run> is the IST
 # date for a --scheduled run and <date>-<HHMM> otherwise. drive.py options
 # (--models, --layouts, --cells, --no-bench, --image, --router-image, --ep-gate)
-# pass through; its MX_* settings can be overridden from the environment.
-# Nothing is deleted, here or on Crusoe.
+# pass through; its MX_* settings can be overridden from the environment. When
+# drive.py ends, dashboard/publish.sh puts the results on the dashboard; cron
+# also runs it hourly. Nothing is deleted, here or on Crusoe.
 set -euo pipefail
 export PATH=/usr/local/bin:/usr/bin:/bin
 
@@ -87,6 +88,8 @@ main() {
     done
     trap - TERM INT HUP
     say "run ${run} finished with exit code ${rc}; summary: ${runs}/${run}/summary.md"
+    timeout 10m "${mx}/dashboard/publish.sh" "${runs}" >> "${runs}/publish.log" 2>&1 \
+        || say "dashboard publish failed; see ${runs}/publish.log"
     exit "${rc}"
 }
 
