@@ -72,6 +72,9 @@ models:
       VLLM_USE_BREAKABLE_CUDAGRAPH: "0"
       VLLM_ROCM_QUICK_REDUCE_QUANTIZATION: "INT6"
       VLLM_KV_CACHE_LAYOUT: "HND"
+    # EP answers with garbage under direct weight reload, vllm#71565's default.
+    ep_env:
+      VLLM_RELOAD_MODE: "layerwise"
     base_flags: "--trust-remote-code --attention-backend TRITON_ATTN --block-size 128 --language-model-only --kv-cache-dtype fp8"
     prefill:
       tp: "--gpu-memory-utilization 0.85 --enforce-eager"
@@ -147,6 +150,9 @@ models:
       VLLM_ROCM_USE_AITER_MLA: "1"
       VLLM_ROCM_QUICK_REDUCE_QUANTIZATION: "INT4"
       VLLM_ROCM_USE_SKINNY_GEMM: "0"
+    # EP answers with garbage under direct weight reload, vllm#71565's default.
+    ep_env:
+      VLLM_RELOAD_MODE: "layerwise"
     base_flags: "--trust-remote-code --kv-cache-dtype fp8 --mm-encoder-tp-mode data --block-size 1 --attention-backend ROCM_AITER_MLA"
     prefill:
       tp: "--gpu-memory-utilization 0.9"
