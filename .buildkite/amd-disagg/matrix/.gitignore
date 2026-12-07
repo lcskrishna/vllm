@@ -12,3 +12,5 @@ driver.lock
 env.0
 test/drive_t.py
 __pycache__/
+!test/dashboard/*/summary.md
+!test/dashboard/*/results.tsv
