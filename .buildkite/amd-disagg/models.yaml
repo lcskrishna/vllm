@@ -234,3 +234,24 @@ models:
     decode:
       tp: '--gpu-memory-utilization 0.9 --enable-prefix-caching --prefix-match-unit 128 --max-num-seqs 128 --max-num-batched-tokens 512 --compilation-config {"mode":3,"cudagraph_mode":"FULL_DECODE_ONLY","max_cudagraph_capture_size":128,"custom_ops":["+fused_rms_norm_gated","+quant_fp8","+grouped_topk","+sparse_attn_indexer","none"]}'
       ep: '--gpu-memory-utilization 0.75 --compilation-config {"mode":3,"cudagraph_mode":"FULL_DECODE_ONLY","max_cudagraph_capture_size":128,"custom_ops":["+fused_rms_norm_gated","+quant_fp8","+grouped_topk","+sparse_attn_indexer","none"]}'
+
+  # vLLM's MI355X MXFP4 recipe, text only. Muse Spark's ROCm MoE refuses DP > 1
+  # ("requires DP1 and PCP1"), so only the TP layouts run. 46 of its 62 layers use a
+  # 2048-token sliding window, and MoRIIO's WRITE mode rejects sliding-window KV
+  # groups under the hybrid KV cache manager, so the manager is off: every layer
+  # keeps full-length KV, 31 KiB per token per TP8 rank. AITER FA splits vLLM's
+  # default 64-token block into 32-token kernel blocks, which MoRIIO can't register
+  # ("Unsupported MoRIIO K/V cache shape"), so the block size is 32. gsm8k is scored
+  # as completions: as chat the model reasons first, and vLLM matches lm_eval's
+  # "Question:" stop string inside the reasoning (vllm#52393), ending many answers
+  # before they start.
+  - model: Muse-Spark-Open-816B-A42B-Quark-MXFP4
+    env:
+      VLLM_ROCM_USE_AITER: "1"
+      VLLM_ROCM_MUSE_MOE_REDUCE_DTYPE: "bf16"
+      VLLM_USE_BREAKABLE_CUDAGRAPH: "1"
+    base_flags: '--language-model-only --dtype bfloat16 --distributed-executor-backend mp --attention-backend ROCM_AITER_FA --enable-chunked-prefill --disable-hybrid-kv-cache-manager --block-size 32 --max-model-len 32768 --max-num-seqs 128 --max-num-batched-tokens 8192 --reasoning-parser muse --compilation-config {"cudagraph_mode":"FULL_AND_PIECEWISE"}'
+    prefill:
+      tp: "--gpu-memory-utilization 0.9 --no-enable-prefix-caching"
+    decode:
+      tp: "--gpu-memory-utilization 0.9 --no-enable-prefix-caching"

@@ -124,6 +124,7 @@ MODELS = {  # key: (MODEL_NAME, MODEL_DIR)
     "glm": ("GLM-5.2-FP8", "/shared_nfs/models/zai-org"),
     "kimik3": ("Kimi-K3", "/shared_nfs/models/moonshotai"),
     "minimax31": ("MiniMax-M3.1-Flash-Quark-MXFP4", "/shared_nfs/models/amd"),
+    "muse": ("Muse-Spark-Open-816B-A42B-Quark-MXFP4", "/shared_nfs/models"),
 }
 # Extra submit.sh environment for a model's cells, then for one cell (which wins);
 # an empty value drops the variable.
@@ -143,8 +144,10 @@ LAYOUTS = {"1p1d-tp8": 2, "2p1d-tp8": 3, "1p1d-tp4": 2, "2p1d-tp4": 3,
            "1p1d-ep": 2, "2p1d-ep": 3, "1p2d-ep": 3, "2p2d-ep": 4}
 PILOT = "minimax_2p1d-ep"
 TP_ORDER = [
-    "dsv4_1p1d-tp8", "minimax_1p1d-tp8", "kimi_1p1d-tp8", "glm_1p1d-tp8", "kimik3_1p1d-tp8", "minimax31_1p1d-tp4",
+    "dsv4_1p1d-tp8", "minimax_1p1d-tp8", "kimi_1p1d-tp8", "glm_1p1d-tp8", "kimik3_1p1d-tp8",
+    "minimax31_1p1d-tp4", "muse_1p1d-tp8",
     "dsv4_2p1d-tp8", "minimax_2p1d-tp8", "kimi_2p1d-tp8", "glm_2p1d-tp8", "minimax31_2p1d-tp4",
+    "muse_2p1d-tp8",
 ]
 EP_ORDER = [
     PILOT, "minimax_1p1d-ep", "minimax_1p2d-ep",

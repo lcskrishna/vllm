@@ -96,7 +96,7 @@ assert st["runs"]["glm_2p1d-ep"]["status"] == "done" and len(st["runs"]["glm_2p1
 assert d.finished(st) and d.tally(st)["accuracy"]["xfail"] == 1
 
 # A whole pass through loop(): only the expected failure fails, so the exit code is 0.
-# Its benchmark is skipped; the other 26 run after the last accuracy cell.
+# Its benchmark is skipped; the other 28 run after the last accuracy cell.
 fresh()
 st.update(started=time.time() - 3600, commit="abc1234 on csrikris-crusoe", remote_root="/remote/run")
 
@@ -116,8 +116,8 @@ d.time.sleep = finish_all
 assert d.loop(st) == 0
 summary = open(d.SUMMARY).read()
 print(summary)
-assert "- Accuracy: 26 of 27 cells passed, 0 failed, 1 failed as expected, 0 not run." in summary
-assert ("- Benchmarks: 26 of 27 cells passed, 0 failed, 1 skipped because the accuracy cell didn't pass, "
+assert "- Accuracy: 28 of 29 cells passed, 0 failed, 1 failed as expected, 0 not run." in summary
+assert ("- Benchmarks: 28 of 29 cells passed, 0 failed, 1 skipped because the accuracy cell didn't pass, "
         "0 not run.") in summary
 assert "Spur jobs; Kimi-K3 2P2D EP needs 4, so its cells start only while those jobs hold none." in summary
 assert "| GLM-5.2-FP8 | PASS 0.9512 | PASS 0.9512 |  |  | PASS 0.9512 | XFAIL (stall) | PASS 0.9512 |  |" in summary
@@ -130,7 +130,7 @@ assert "| MiniMax-M3.1-Flash-Quark-MXFP4 2P1D TP4 | 12 | 66.7 | 133.3 | 266.7 | 
 assert "| Kimi-K3 2P2D EP | 32 | 25.0 | 50.0 | 100.0 | 200.0 |" in summary
 assert "| 64 | 128/128 | 6400.0 | 400.0 | 57600.0 | 500 / 900 | 10.0 / 12.0 | 9.0 / 20.0 | 11.0 / 13.0 | 124 |" in summary
 assert "MoRIIO lets a prefill wait 600 s for decode KV blocks" in summary
-assert len(summary.split("## Attempts")[1].strip().splitlines()) == 2 + 27 + 26
+assert len(summary.split("## Attempts")[1].strip().splitlines()) == 2 + 29 + 28
 order = [s[0] for s in submits]
 assert max(order.index(c) for c in d.ACC_ORDER) < min(order.index(c) for c in order if c.endswith("_bench"))
 assert [c for c in order if c.endswith("_bench")] == [c for c in d.BENCH_ORDER if c != "glm_2p1d-ep_bench"]
@@ -150,7 +150,7 @@ assert "KV_GIB" not in env["kimik3_2p2d-ep"] and ("CLUSTER_SERVE_FLAGS='--kv-cac
 assert "ACCURACY_NUM_CONCURRENT=16" in env["minimax31_1p1d-tp4"] and "bash submit.sh 1p1d-tp4" in env["minimax31_1p1d-tp4"]
 assert "ACCURACY_NUM_CONCURRENT" not in env["minimax_1p1d-tp8"]
 tsv = open(d.BENCH_TSV).read().splitlines()
-assert len(tsv) == 1 + 26 * 4 and tsv[0].split("\t") == d.BENCH_TSV_COLS
+assert len(tsv) == 1 + 28 * 4 and tsv[0].split("\t") == d.BENCH_TSV_COLS
 row = dict(zip(d.BENCH_TSV_COLS, tsv[1].split("\t")))
 assert row["id"] == "dsv4_1p1d-tp8_bench" and row["concurrency"] == "8" and row["output_throughput_per_gpu"] == "50.000"
 
@@ -174,9 +174,9 @@ assert d.cutoff_text({"started": afternoon, "cutoff": d.cutoff_after(afternoon, 
 assert d.select_cells(models=["glm"], layouts=["2p1d-ep", "1p1d-tp8"]) == [
     "glm_1p1d-tp8", "glm_2p1d-ep", "glm_1p1d-tp8_bench", "glm_2p1d-ep_bench"]
 assert d.select_cells(models=["glm"], layouts=["2p1d-ep"], bench=False) == ["glm_2p1d-ep"]
-assert d.select_cells(cells=["kimi_1p2d-ep"]) == ["kimi_1p2d-ep"] and len(d.select_cells()) == 54
+assert d.select_cells(cells=["kimi_1p2d-ep"]) == ["kimi_1p2d-ep"] and len(d.select_cells()) == 58
 assert d.select_cells(cells=["kimi_1p2d-ep_bench"]) == ["kimi_1p2d-ep_bench"]
-assert len(d.select_cells(bench=False)) == 27
+assert len(d.select_cells(bench=False)) == 29
 assert d.select_cells(models=["kimik3"], bench=False) == ["kimik3_1p1d-tp8", "kimik3_2p2d-ep"]
 try:
     d.select_cells(models=["llama"])
