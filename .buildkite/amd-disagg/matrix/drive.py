@@ -646,7 +646,7 @@ def submit(st, rid):
     if a["mtu"]:
         env["MORI_IB_PATH_MTU"] = str(a["mtu"])
     body = (f"cd {REMOTE} && " + " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items())
-            + f" bash submit.sh {r['layout']} 2>&1 | grep -aE 'MX_|ERROR|rror' | tail -n 5")
+            + f" bash submit.sh {r['layout']} 2>&1 | tail -n 5")
     out = ssh(body, timeout=180)
     m = re.search(r"MX_JOB (\d+)", out or "")
     if m:

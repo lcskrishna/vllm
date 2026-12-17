@@ -107,7 +107,8 @@ fi
 SUBMIT_SCRIPT="${JOB_SCRIPT}"
 FILE_NODES="$(grep -oE '^#SBATCH[[:space:]]+--nodes=[0-9]+' "${JOB_SCRIPT}" | grep -oE '[0-9]+' | head -n1)"
 if [[ -n "${NODES}" && -n "${FILE_NODES}" && "${NODES}" != "${FILE_NODES}" ]]; then
-    SUBMIT_SCRIPT="/tmp/$(basename "${JOB_SCRIPT%.slurm}")-n${NODES}-$$.slurm"
+    # Not the submit host's /tmp: when its disk fills up, the copy fails and so does every submit.
+    SUBMIT_SCRIPT="${DISAGG_SCRIPTS_DIR}/$(basename "${JOB_SCRIPT%.slurm}")-n${NODES}-$$.slurm"
     sed -E "s/^#SBATCH([[:space:]]+)--nodes=[0-9]+/#SBATCH\\1--nodes=${NODES}/" "${JOB_SCRIPT}" > "${SUBMIT_SCRIPT}"
     echo "[slurm-submit] node count ${FILE_NODES}->${NODES}: submitting patched copy ${SUBMIT_SCRIPT}" >&2
 fi
