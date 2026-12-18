@@ -152,6 +152,13 @@ EOF
 # IP_ARRAY[0..xP-1] = prefill nodes, [xP..xP+yD-1] = decode nodes.
 resolve_topology() {
     MODEL_PATH="${MODEL_DIR%/}/${MODEL_NAME}"
+    # MODEL_DIR may be the model's Hugging Face cache dir: serve its main snapshot,
+    # or the newest one when refs/main is missing.
+    if [[ ! -e "${MODEL_PATH}" && -d "${MODEL_DIR%/}/snapshots" ]]; then
+        local rev
+        rev="$(cat "${MODEL_DIR%/}/refs/main" 2>/dev/null || ls -1t "${MODEL_DIR%/}/snapshots" | head -n1)"
+        [[ -n "${rev}" ]] && MODEL_PATH="${MODEL_DIR%/}/snapshots/${rev}"
+    fi
     MODELS_YAML="${MODELS_YAML:-${SCRIPT_DIR}/models.yaml}"
     mkdir -p "${LOG_PATH}" 2>/dev/null || true
 

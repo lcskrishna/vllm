@@ -450,6 +450,13 @@ run_node_container() {
         echo "Rank $rank ionic mounts: ${IONIC_MOUNTS[*]:-<none>}"
     fi
 
+    # A model outside the shared mount (e.g. in a Hugging Face cache) needs its own mount.
+    local MODEL_MOUNTS=()
+    if [ -n "${MODEL_DIR:-}" ] && [ -d "$MODEL_DIR" ] && [[ "${MODEL_DIR%/}/" != "${SHARED_MOUNT%/}/"* ]]; then
+        MODEL_MOUNTS+=(-v "$MODEL_DIR:$MODEL_DIR:ro")
+    fi
+    echo "Rank $rank model mount: ${MODEL_MOUNTS[*]:-<none: under $SHARED_MOUNT>}"
+
     # Pull latest container.
     if [ "$DRY_RUN" != "1" ]; then
         echo "Rank $rank pulling image on $(hostname): $IMAGE"
@@ -611,6 +618,7 @@ run_node_container() {
         -v "$DISAGG_SCRIPTS_DIR":"$CONTAINER_SCRIPTS" \
         -v "$WORKSPACE_DIR":/workspace \
         "${IONIC_MOUNTS[@]}" \
+        "${MODEL_MOUNTS[@]}" \
         --ulimit memlock=-1:-1 \
         -e HF_TOKEN \
 	-e HOME=/workspace \

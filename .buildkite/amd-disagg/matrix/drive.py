@@ -117,14 +117,17 @@ STALL_S = 1200
 IST = timezone(timedelta(hours=5, minutes=30))
 IMAGES = {"vllm": "vllm/vllm-openai-rocm:nightly", "router": "vllm/vllm-router:nightly"}
 
+# MODEL_DIR holds MODEL_NAME, or is that model's Hugging Face cache dir
+# (models--<org>--<name>), whose snapshot vllm_disagg.sh serves.
 MODELS = {  # key: (MODEL_NAME, MODEL_DIR)
-    "dsv4": ("DeepSeek-V4-Pro", "/shared_nfs/models"),
-    "minimax": ("MiniMax-M3-MXFP8", "/shared_nfs/models/MiniMaxAI"),
+    "dsv4": ("DeepSeek-V4-Pro", "/mnt/hf_cache/models--deepseek-ai--DeepSeek-V4-Pro"),
+    "minimax": ("MiniMax-M3-MXFP8", "/mnt/hf_cache/models--MiniMaxAI--MiniMax-M3-MXFP8"),
     "kimi": ("Kimi-K2.6-MXFP4", "/shared_nfs/models/amd"),
-    "glm": ("GLM-5.2-FP8", "/shared_nfs/models/zai-org"),
-    "kimik3": ("Kimi-K3", "/shared_nfs/models/moonshotai"),
-    "minimax31": ("MiniMax-M3.1-Flash-Quark-MXFP4", "/shared_nfs/models/amd"),
-    "muse": ("Muse-Spark-Open-816B-A42B-Quark-MXFP4", "/shared_nfs/models"),
+    "glm": ("GLM-5.2-FP8", "/mnt/hf_cache/models--zai-org--GLM-5.2-FP8"),
+    "kimik3": ("Kimi-K3", "/mnt/hf_cache/models--moonshotai--Kimi-K3"),
+    "minimax31": ("MiniMax-M3.1-Flash-Quark-MXFP4", "/mnt/hf_cache/models--amd--MiniMax-M3.1-Flash-Quark-MXFP4"),
+    "muse": ("Muse-Spark-Open-816B-A42B-Quark-MXFP4",
+             "/mnt/hf_cache/models--amd--Muse-Spark-Open-816B-A42B-Quark-MXFP4"),
 }
 # Extra submit.sh environment for a model's cells, then for one cell (which wins);
 # an empty value drops the variable.
