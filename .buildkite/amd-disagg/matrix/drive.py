@@ -254,9 +254,13 @@ def tty_script(body):
     nothing in it is read as terminal input. The markers are split here so that
     only the output contains them whole."""
     b64 = base64.b64encode(body.encode()).decode()
+    # Past 64 KiB bash spools a heredoc to TMPDIR, so keep that off the login node's
+    # own disk, which can be full.
+    tmp = f"{REMOTE_ROOT}/.tmp" if REMOTE_ROOT else ""
     return ("stty -echo; export TERM=dumb PAGER=cat GIT_PAGER=cat PS1= PS2=; unset PROMPT_COMMAND; "
             "bind 'set enable-bracketed-paste off' 2>/dev/null\n"
-            "echo; echo \"@@BEG\"\"IN\"; bash -c \"$(base64 -d <<'@@B64'\n"
+            + (f"mkdir -p {tmp} 2>/dev/null && export TMPDIR={tmp}\n" if tmp else "")
+            + "echo; echo \"@@BEG\"\"IN\"; bash -c \"$(base64 -d <<'@@B64'\n"
             + "".join(b64[i:i + 76] + "\n" for i in range(0, len(b64), 76))
             + "@@B64\n)\" < /dev/null; echo; echo \"@@EN\"\"D\"; exit\n")
 
