@@ -6,7 +6,8 @@
 # collect.py turns the two newest nights (all of them with --backfill) into
 # data/crusoe-vllm-di-nightly/ of a sparse, blobless clone of the dashboard, which
 # is committed and pushed straight to its main. A night is a YYYY-MM-DD directory
-# in RUNS_DIR, in RUNS_DIR/atomesh (the ATOM nightly's), or in both.
+# in RUNS_DIR, RUNS_DIR/atomesh (the ATOM nightly's) or RUNS_DIR/aiter (the AITER
+# nightly's), or in more than one of them.
 # Only that folder is ever staged, nothing from the dashboard repo runs here, and
 # a publish that changes nothing makes no commit. A rejected push is redone on top
 # of the new main, 3 tries in all. --dry-run prints the change and pushes nothing.
@@ -52,7 +53,7 @@ main() {
     local night
     while read -r night; do
         nights+=("${runs}/${night}")
-    done < <(find "${runs}" "${runs}/atomesh" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended \
+    done < <(find "${runs}" "${runs}/atomesh" "${runs}/aiter" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended \
         -regex '.*/[0-9]{4}-[0-9]{2}-[0-9]{2}' -printf '%f\n' 2> /dev/null | sort -u)
     (( backfill || ${#nights[@]} <= 2 )) || nights=("${nights[@]: -2}")
     (( ${#nights[@]} )) || { say "no nightly run directories in ${runs}"; exit 0; }
@@ -102,10 +103,11 @@ main() {
         fi
         git -C "${clone}" config user.email > /dev/null \
             || { say "set user.name and user.email in ${clone}, or MX_DASH_NAME and MX_DASH_EMAIL when it is made"; exit 1; }
-        msg="$(python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); r, a = d["run"], d.get("atom")
+        msg="$(python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); r, a, b = d["run"], d.get("atom"), d.get("aiter")
 parts = ["%s %d/%d passed" % (r["state"], d["counts"]["pass"], d["total"])] if r else []
 parts += ["ATOM %d/%d passed" % (a["counts"]["pass"], a["total"])] if a else []
-print((r or a)["date"], ", ".join(parts))' "${clone}/${DIR}/latest.json")"
+parts += ["AITER %d/%d passed" % (b["counts"]["pass"], b["total"])] if b else []
+print((r or a or b)["date"], ", ".join(parts))' "${clone}/${DIR}/latest.json")"
         (( ! backfill )) || msg="backfill of ${#nights[@]} nightlies, through ${msg}"
         git -C "${clone}" commit -q -m "data: crusoe-vllm-di-nightly ${msg}"
         if timeout 5m git -C "${clone}" push -q origin "HEAD:${branch}"; then

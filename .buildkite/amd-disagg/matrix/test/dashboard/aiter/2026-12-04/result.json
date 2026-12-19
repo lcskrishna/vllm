@@ -1,0 +1,54 @@
+{
+ "started": "2026-12-04 16:20",
+ "aiter": {
+  "repo": "https://github.com/ROCm/aiter.git",
+  "ref": "main",
+  "sha": "0123456789abcdef0123456789abcdef01234567",
+  "subject": "Make up an AITER commit for the dashboard tests"
+ },
+ "scripts": "9a8b7c6d5e Run the Crusoe vLLM disagg smoke cases nightly with AITER's main",
+ "harness": "1a2b3c4d5e Serve the matrix models from their Hugging Face cache dirs",
+ "image": "vllm/vllm-openai-rocm@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+ "router_image": "vllm/vllm-router@sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+ "images_from": "2026-12-04",
+ "build_note": null,
+ "cases": [
+  {
+   "case": "dsv4-pro-1p1d-tp8",
+   "model": "DeepSeek-V4-Pro",
+   "topology": "1P1D-TP8",
+   "job": "390100",
+   "log": "/shared_nfs/csrikris/aiter-di/logs/vllm-disagg-pd-390100.log",
+   "state": "COMPLETED",
+   "exit_code": "0:0",
+   "nodes": "crsuse2-m2m-v3-[081,100]",
+   "scores": {
+    "exact_match,flexible-extract": 0.9462,
+    "exact_match,strict-match": 0.9481
+   },
+   "verdict": "PASS",
+   "metric": "exact_match",
+   "score": 0.9481,
+   "threshold": 0.9
+  },
+  {
+   "case": "dsv4-pro-2p2d-ep16",
+   "model": "DeepSeek-V4-Pro",
+   "topology": "2P2D-EP16",
+   "job": "390140",
+   "log": "/shared_nfs/csrikris/aiter-di/logs/vllm-disagg-pd-390140.log",
+   "state": "unknown",
+   "exit_code": "-",
+   "nodes": "",
+   "scores": {
+    "exact_match,flexible-extract": 0.8697,
+    "exact_match,strict-match": 0.8712
+   },
+   "verdict": "FAIL",
+   "metric": "exact_match",
+   "score": 0.8712,
+   "threshold": 0.9,
+   "note": "exact_match=0.871200 < threshold=0.90 (tasks=gsm8k)."
+  }
+ ]
+}

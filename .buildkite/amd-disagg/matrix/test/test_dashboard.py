@@ -1,7 +1,8 @@
 """collect.py and publish.sh, on copies of two nightlies in dashboard/: 2026-12-06,
 finished, and 2026-12-07, in progress, with the benchmark numbers blanked out.
 dashboard/atomesh/ has two ATOM nightlies with made-up results: 2026-12-07, and
-2026-12-05, a night without the matrix run.
+2026-12-05, a night without the matrix run. dashboard/aiter/ has an AITER
+nightly with made-up results, 2026-12-04, a night with neither of the others.
 Runs under pytest, or on its own: python3 test_dashboard.py"""
 import json
 import os
@@ -56,14 +57,20 @@ def edit(path, old, new):
         f.write(text.replace(old, new))
 
 
-def atom_copy(runs, date, as_date=None):
-    """Copy the ATOM nightly of date into runs/atomesh/, moved to as_date if given; where it went."""
-    dest = os.path.join(runs, "atomesh", as_date or date)
-    shutil.copytree(os.path.join(FIXTURES, "atomesh", date), dest)
+def atom_copy(runs, date, as_date=None, part="atomesh"):
+    """Copy the nightly of date in the fixtures' part folder, ATOM's by default, into runs/<part>/,
+    moved to as_date if given; where it went."""
+    dest = os.path.join(runs, part, as_date or date)
+    shutil.copytree(os.path.join(FIXTURES, part, date), dest)
     if as_date:
         for name in ("result.json", "summary.md"):
             edit(os.path.join(dest, name), date, as_date)
     return dest
+
+
+def aiter_copy(runs, as_date):
+    """Copy the AITER nightly into runs/aiter/, moved to as_date; where it went."""
+    return atom_copy(runs, "2026-12-04", as_date, part="aiter")
 
 
 def files(top):
@@ -344,7 +351,100 @@ def test_check_dir_reports_atom_problems():
         problems = collect.check_dir(out)
         for want in ("verdict 'NOT RUN' is not one of PASS, FAIL, NOT_RUN", "flexible '0.8' is not a number",
                      "atom.counts", "history/2026-12-07.json: atom.date is '2026-12-06'",
-                     "history/2026-12-05.json: run and atom are both null"):
+                     "history/2026-12-05.json: run, atom and aiter are all null"):
+            assert any(want in p for p in problems), (want, problems)
+
+
+def test_aiter_run_joins_its_night():
+    with tempfile.TemporaryDirectory() as tmp:
+        runs = runs_copy(tmp, "2026-12-07")
+        atom_copy(runs, "2026-12-07")
+        aiter_copy(runs, "2026-12-07")
+        doc = collect.collect_run(os.path.join(runs, "2026-12-07"))
+    aiter = doc["aiter"]
+    assert (aiter["date"], aiter["started"], aiter["updated"]) == ("2026-12-07", "2026-12-07T10:50:00Z", "2026-12-07T12:25:00Z")
+    # AITER's last case ended after ATOM's last cell.
+    assert (doc["generated_at"], doc["atom"]["updated"]) == ("2026-12-07T12:25:00Z", "2026-12-07T09:35:00Z")
+    assert (aiter["commit"], aiter["sha"], aiter["repo"], aiter["ref"]) == (
+        "0123456789 Make up an AITER commit for the dashboard tests", "0123456789abcdef0123456789abcdef01234567",
+        "ROCm/aiter", "main")
+    assert (aiter["images_from"], aiter["harness"], aiter["build_note"]) == (
+        "2026-12-07", "1a2b3c4d5e Serve the matrix models from their Hugging Face cache dirs", None)
+    assert aiter["router_image"].startswith("vllm/vllm-router@sha256:abcdef")
+    assert (aiter["counts"], aiter["total"]) == ({"pass": 1, "fail": 1, "not_run": 0}, 2)
+    tp8, ep16 = aiter["cells"]
+    assert (tp8["model"], tp8["topology"], tp8["connector"]) == ("DeepSeek-V4-Pro", "1P1D TP8", "MoRI IO")
+    assert (tp8["verdict"], tp8["score"], tp8["strict"], tp8["flexible"], tp8["threshold"], tp8["job"]) == (
+        "PASS", 0.9481, 0.9481, 0.9462, 0.9, 390100)
+    assert (tp8["state"], tp8["exit_code"], tp8["note"]) == ("COMPLETED", "0:0", None)
+    assert tp8["log"] == "/shared_nfs/csrikris/aiter-di/logs/vllm-disagg-pd-390100.log"
+    # Spur's sacct didn't answer for this one.
+    assert (ep16["topology"], ep16["verdict"], ep16["score"], ep16["state"], ep16["note"]) == (
+        "2P2D EP16", "FAIL", 0.8712, None, "exact_match=0.871200 < threshold=0.90 (tasks=gsm8k).")
+    assert collect.check_doc(doc) == []
+    assert collect.collect_run(night("2026-12-07"))["aiter"] is None
+
+
+def test_night_with_only_an_aiter_run():
+    doc = collect.collect_run(night("2026-12-04"))
+    assert (doc["run"], doc["atom"], doc["total"], doc["cells"]) == (None, None, 0, [])
+    assert doc["generated_at"] == doc["aiter"]["updated"] == "2026-12-04T12:25:00Z"
+    assert doc["aiter"]["counts"] == {"pass": 1, "fail": 1, "not_run": 0}
+    assert collect.check_doc(doc) == []
+
+
+def test_aiter_runs_that_dont_parse_are_skipped():
+    with tempfile.TemporaryDirectory() as tmp:
+        runs = runs_copy(tmp, "2026-12-07")
+        result = os.path.join(aiter_copy(runs, "2026-12-07"), "result.json")
+        run_dir, out = os.path.join(runs, "2026-12-07"), os.path.join(tmp, "out")
+        with open(result) as f:
+            text = f.read()
+        for broken, why in ((text[:100], "AITER result.json is not JSON"),
+                            (text.replace('"PASS"', '"MAYBE"'), "verdict 'MAYBE' is not PASS, FAIL or NOT RUN"),
+                            (text.replace('"cases"', '"cells"'), "AITER result.json has no cases"),
+                            (text.replace('"2026-12-07 16:20"', '"2026-12-06 16:20"'), "started on another day")):
+            with open(result, "w") as f:
+                f.write(broken)
+            assert why in collect.collect([run_dir], out)[1][0][1]
+        assert collect.history_dates(out) == []
+        # Until its first case ends, crusoe_nightly.py has written nothing.
+        os.remove(result)
+        assert collect.collect([run_dir], out)[1] == []
+        with open(os.path.join(out, "latest.json")) as f:
+            assert json.load(f)["aiter"] is None
+
+
+def test_aiter_in_the_history_index():
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "out")
+        collect.collect([night("2026-12-04"), night("2026-12-06"), night("2026-12-07")], out)
+        with open(os.path.join(out, "history", "index.json")) as f:
+            nights = json.load(f)["nights"]
+        assert [(n["date"], n["state"], n["total"]) for n in nights] == [
+            ("2026-12-07", "in_progress", 27), ("2026-12-06", "finished", 27), ("2026-12-04", None, 0)]
+        assert nights[2]["aiter"] == {"total": 2, "counts": {"pass": 1, "fail": 1, "not_run": 0}, "cells": {
+            "dsv4-pro-1p1d-tp8": "PASS 0.9481", "dsv4-pro-2p2d-ep16": "FAIL 0.8712"}}
+        assert nights[0]["aiter"] is None and nights[2]["atom"] is None
+        assert collect.check_dir(out) == []
+
+
+def test_check_dir_reports_aiter_problems():
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "out")
+        collect.collect([night("2026-12-04")], out)
+        path = os.path.join(out, "history", "2026-12-04.json")
+        with open(path) as f:
+            doc = json.load(f)
+        doc["aiter"]["cells"][0]["verdict"] = "MAYBE"
+        doc["aiter"]["cells"][1]["score"] = "0.87"
+        doc["aiter"]["date"] = "2026-12-03"
+        with open(path, "w") as f:
+            f.write(collect.dump(doc))
+        problems = collect.check_dir(out)
+        for want in ("AITER dsv4-pro-1p1d-tp8: verdict 'MAYBE' is not one of PASS, FAIL, NOT_RUN",
+                     "AITER dsv4-pro-2p2d-ep16: score '0.87' is not a number", "aiter.counts",
+                     "history/2026-12-04.json: aiter.date is '2026-12-03'"):
             assert any(want in p for p in problems), (want, problems)
 
 
@@ -440,6 +540,25 @@ def test_publish_takes_atom_runs_and_nights_with_only_one():
         assert p.returncode == 0, p.stdout + p.stderr
         assert changed(bare) == [f"{DATA}/history/2026-12-08.json", f"{DATA}/history/index.json", f"{DATA}/latest.json"]
         assert len(subjects(bare)) == 4
+
+
+def test_publish_takes_aiter_runs_and_nights_with_only_one():
+    with tempfile.TemporaryDirectory() as tmp:
+        bare = remote(tmp)
+        runs = runs_copy(tmp, "2026-12-06", "2026-12-07")
+        atom_copy(runs, "2026-12-07")
+        aiter_copy(runs, "2026-12-07")
+        p = publish(tmp, runs)
+        assert p.returncode == 0, p.stdout + p.stderr
+        assert subjects(bare)[0] == ("data: crusoe-vllm-di-nightly 2026-12-07 in_progress 2/27 passed, "
+                                     "ATOM 1/2 passed, AITER 1/2 passed")
+
+        # A newer night that has only AITER's directory is one of the two newest.
+        aiter_copy(runs, "2026-12-08")
+        p = publish(tmp, runs)
+        assert p.returncode == 0, p.stdout + p.stderr
+        assert subjects(bare)[0] == "data: crusoe-vllm-di-nightly 2026-12-08 AITER 1/2 passed"
+        assert changed(bare) == [f"{DATA}/history/2026-12-08.json", f"{DATA}/history/index.json", f"{DATA}/latest.json"]
 
 
 def test_publish_refuses_files_outside_the_data_folder():
