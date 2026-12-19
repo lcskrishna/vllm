@@ -1,0 +1,32 @@
+{
+ "started": "2026-12-07 10:12",
+ "commit": "a1b2c3d Run ATOMesh cells nightly on Crusoe from an outside host",
+ "image": "rocm/atom-dev@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+ "cells": [
+  {
+   "case": "kimi-k3-mxfp4-1p1d-tp8-moriio-gsm8k",
+   "job": "391100",
+   "log_root": "/shared_nfs/csrikris/atomesh_logs/kimi-k3-mxfp4-kimi-k3-mxfp4-1p1d-tp8-moriio-gsm8k-accuracy-local-20261207044217",
+   "state": "COMPLETED",
+   "exit_code": "0:0",
+   "scores": {
+    "exact_match,strict-match": 0.935,
+    "exact_match,flexible-extract": 0.9375
+   },
+   "verdict": "PASS"
+  },
+  {
+   "case": "kimi-k3-mxfp4-2p2d-dpa16-ep16-ll-moriio-gsm8k",
+   "job": "391180",
+   "log_root": "/shared_nfs/csrikris/atomesh_logs/kimi-k3-mxfp4-kimi-k3-mxfp4-2p2d-dpa16-ep16-ll-moriio-gsm8k-accuracy-local-20261207065530",
+   "state": "COMPLETED",
+   "exit_code": "0:0",
+   "scores": {
+    "exact_match,strict-match": 0.8125,
+    "exact_match,flexible-extract": 0.825
+   },
+   "verdict": "FAIL",
+   "note": "exact_match,flexible-extract 0.8250 below 0.9"
+  }
+ ]
+}

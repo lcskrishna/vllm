@@ -7,7 +7,11 @@
 Each RUN_DIR is one nightly's MX_STATE_DIR, named YYYY-MM-DD, holding the
 summary.md and results.tsv that drive.py writes. summary.md gives the run header
 and the accuracy grid, including expected-failure, running, queued and not-run
-cells; results.tsv gives each attempt. Benchmarks are left out. DIR gets:
+cells; results.tsv gives each attempt. Benchmarks are left out. The ATOM nightly
+that runs after it, ATOM's crusoe_nightly.py, writes result.json and summary.md
+to atomesh/<date>/ next to RUN_DIR; its cells join the night as "atom". A night
+may have only one of the two runs, and RUN_DIR needn't exist if ATOM's does; a
+night without the matrix run has null for "run" and no cells. DIR gets:
 
   history/<date>.json  one nightly; kept for KEEP_DAYS days before the newest
   history/index.json   every kept nightly's counts, newest first, plus each
@@ -15,9 +19,10 @@ cells; results.tsv gives each attempt. Benchmarks are left out. DIR gets:
   latest.json          the newest nightly, the same as its history file
 
 The output depends only on the input files, so collecting a run again writes
-nothing; publish.sh relies on that to skip commits when nothing changed. A run
-whose summary.md doesn't parse is reported and left out, and the exit code is 1.
---check validates DIR as the dashboard's scripts/validate_crusoe_vllm_di.py does.
+nothing; publish.sh relies on that to skip commits when nothing changed. A night
+whose summary.md or ATOM result.json doesn't parse is reported and left out, and
+the exit code is 1. --check validates DIR as the dashboard's
+scripts/validate_crusoe_vllm_di.py does.
 """
 import argparse
 import json
@@ -37,6 +42,12 @@ STATES = ("finished", "in_progress", "stopped")
 VERDICTS = ("PASS", "FAIL", "XFAIL", "RUNNING", "QUEUED", "NOT_RUN")
 COUNT_KEYS = ("pass", "fail", "xfail", "running", "queued", "not_run")
 ATTEMPT_VERDICTS = ("PASS", "FAIL", "RUNNING", "CANCELLED")
+ATOM_DIR = "atomesh"
+ATOM_VERDICTS = ("PASS", "FAIL", "NOT_RUN")
+ATOM_COUNT_KEYS = ("pass", "fail", "not_run")
+# crusoe_nightly.py passes a cell whose gsm8k exact_match, flexible-extract, is at
+# least this; result.json doesn't say.
+ATOM_THRESHOLD = 0.90
 SECRET = re.compile(r"\bhf_[A-Za-z0-9]{6,}|\bgh[pousr]_[A-Za-z0-9]{6,}|\bgithub_pat_\w{6,}|\bdckr_pat_[\w-]{6,}"
                     r"|\bBearer\s+\S+|(?i:\b(?:api[_-]?key|token|password|secret)\s*[=:]\s*\S+)")
 
@@ -69,6 +80,14 @@ TALLY = (
     (re.compile(r"(\d+) to go"), ("left",)),
     (re.compile(r"(\d+) not run"), ("left",)),
 )
+# An ATOM case is named for its model, prefill/decode topology and KV connector,
+# e.g. kimi-k3-mxfp4-1p1d-tp8-moriio-gsm8k; the models as models_atomesh.yaml names them.
+ATOM_CASE = re.compile(r"(?P<model>[a-z0-9.-]+?)-(?P<topology>\d+p\d+d(?:-[a-z0-9]+)*?)"
+                       r"-(?P<connector>[a-z]+)-gsm8k")
+ATOM_MODELS = {"kimi-k3-mxfp4": "Kimi-K3-MXFP4"}
+ATOM_CONNECTORS = {"moriio": "MoRI IO"}
+# The first line of crusoe_nightly.py's summary.md; result.json has only the start.
+ATOM_UPDATED = re.compile(r"- Started \S+ \S+ IST; updated (\S+) IST\.")
 
 
 class ParseError(Exception):
@@ -265,16 +284,78 @@ def layout_label(slug):
     return slug.upper().replace("-", " ")
 
 
+def atom_cell(r):
+    """One cell of ATOM's result.json as the tab shows it."""
+    if not isinstance(r, dict) or not isinstance(r.get("case"), str) or not r["case"]:
+        raise ParseError(f"ATOM result.json has a cell without a case: {r!r}")
+    verdict = str(r.get("verdict")).replace(" ", "_")
+    if verdict not in ATOM_VERDICTS:
+        raise ParseError(f"ATOM {r['case']}: verdict {r.get('verdict')!r} is not PASS, FAIL or NOT RUN")
+    m = ATOM_CASE.fullmatch(r["case"])
+    scores = r.get("scores") if isinstance(r.get("scores"), dict) else {}
+    job = str(r.get("job") or "")
+    return {"case": r["case"], "model": ATOM_MODELS.get(m["model"], m["model"]) if m else r["case"],
+            "topology": layout_label(m["topology"]) if m else None,
+            "connector": ATOM_CONNECTORS.get(m["connector"], m["connector"].upper()) if m else None,
+            "verdict": verdict, "strict": number(scores.get("exact_match,strict-match")),
+            "flexible": number(scores.get("exact_match,flexible-extract")), "threshold": ATOM_THRESHOLD,
+            "job": int(job) if job.isdigit() else None, "state": dash(r.get("state")),
+            "exit_code": dash(r.get("exit_code")),
+            "log": f"{r['log_root']}/slurm_job-{job}" if r.get("log_root") and job.isdigit() else None,
+            "note": clean_note(r.get("note"))}
+
+
+def collect_atom(atom_dir):
+    """A night's ATOM run from the result.json and summary.md in atom_dir, which
+    crusoe_nightly.py rewrites after each cell; None before the first."""
+    date = os.path.basename(os.path.normpath(atom_dir))
+    try:
+        with open(os.path.join(atom_dir, "result.json"), encoding="utf-8", errors="replace") as f:
+            result = json.load(f)
+    except FileNotFoundError:
+        return None
+    except ValueError as e:
+        raise ParseError(f"ATOM result.json is not JSON: {e}")
+    if not isinstance(result, dict) or not isinstance(result.get("cells"), list):
+        raise ParseError("ATOM result.json has no cells")
+    try:
+        started = datetime.strptime(str(result.get("started")), "%Y-%m-%d %H:%M").replace(tzinfo=IST)
+    except ValueError:
+        raise ParseError(f"ATOM result.json has no start time: {result.get('started')!r}")
+    if f"{started:%Y-%m-%d}" != date:
+        raise ParseError(f"ATOM result.json says the run started on another day: {result['started']!r}")
+    updated = started
+    try:
+        with open(os.path.join(atom_dir, "summary.md"), encoding="utf-8", errors="replace") as f:
+            m = ATOM_UPDATED.search(f.read())
+        updated = later(started, m.group(1)) if m else started
+    except (FileNotFoundError, ValueError):
+        pass
+    cells = [atom_cell(r) for r in result["cells"]]
+    counts = {k: 0 for k in ATOM_COUNT_KEYS}
+    for c in cells:
+        counts[ATOM_COUNT_KEYS[ATOM_VERDICTS.index(c["verdict"])]] += 1
+    return {"date": date, "started": utc(started), "updated": utc(updated),
+            "commit": clean_note(result.get("commit")), "image": dash(result.get("image")), "counts": counts,
+            "total": len(cells), "cells": cells}
+
+
 def collect_run(run_dir):
-    """The JSON document of one nightly run directory."""
+    """The JSON document of one night: the matrix run in run_dir and the ATOM run
+    in atomesh/<date>/ next to it."""
     date = os.path.basename(os.path.normpath(run_dir))
     if not NIGHTLY.fullmatch(date):
         raise ParseError("not a nightly run directory (YYYY-MM-DD)")
+    atom = collect_atom(os.path.join(os.path.dirname(os.path.normpath(run_dir)), ATOM_DIR, date))
     try:
         with open(os.path.join(run_dir, "summary.md"), encoding="utf-8", errors="replace") as f:
             text = f.read()
     except FileNotFoundError:
-        raise ParseError("no summary.md yet")
+        if atom is None:
+            raise ParseError("no summary.md yet")
+        return {"schema_version": SCHEMA_VERSION, "generated_at": atom["updated"], "run": None,
+                "counts": {k: 0 for k in COUNT_KEYS}, "total": 0, "models": [], "layouts": [], "cells": [],
+                "atom": atom}
     bullets, tables = sections(text)
     run, tally = parse_header(bullets)
     if not bullets[0].startswith((f"Ran from {date} ", f"Started {date} ")):
@@ -350,8 +431,9 @@ def collect_run(run_dir):
         wrong.append("total")
     if wrong:
         raise ParseError(f"the accuracy table doesn't match the Accuracy line ({', '.join(wrong)})")
-    return {"schema_version": SCHEMA_VERSION, "generated_at": run["updated"], "run": run, "counts": counts,
-            "total": len(cells), "models": models, "layouts": layouts, "cells": cells}
+    generated = max(run["updated"], atom["updated"]) if atom else run["updated"]
+    return {"schema_version": SCHEMA_VERSION, "generated_at": generated, "run": run, "counts": counts,
+            "total": len(cells), "models": models, "layouts": layouts, "cells": cells, "atom": atom}
 
 
 def brief(c):
@@ -367,16 +449,29 @@ def brief(c):
     return text + (f" ({c['tries']} tries)" if c["tries"] > 1 else "")
 
 
+def atom_brief(c):
+    """An ATOM cell's result in index.json: its verdict, then its flexible-extract score."""
+    return c["verdict"] + (f" {c['flexible']:.4f}" if c["flexible"] is not None else "")
+
+
+def night_date(doc):
+    return (doc["run"] or doc["atom"])["date"]
+
+
 def index_of(docs):
-    """history/index.json for the history documents, newest first."""
+    """history/index.json for the history documents, newest first. A night without
+    the matrix run has null for its fields and no cells."""
     nights = []
     for i, doc in enumerate(docs):
-        r = doc["run"]
-        night = {"date": r["date"], "state": r["state"], "started": r["started"], "updated": r["updated"],
-                 "vllm_version": r["vllm_version"], "code": r["code"], "total": doc["total"],
-                 "counts": doc["counts"]}
+        r, a = doc["run"] or {}, doc.get("atom")
+        night = {"date": night_date(doc), "state": r.get("state"), "started": r.get("started"),
+                 "updated": r.get("updated"), "vllm_version": r.get("vllm_version"), "code": r.get("code"),
+                 "total": doc["total"], "counts": doc["counts"]}
         if i < STRIP_NIGHTS:
             night["cells"] = {f"{c['model']}|{c['layout']}": brief(c) for c in doc["cells"]}
+        night["atom"] = {"total": a["total"], "counts": a["counts"]} if a else None
+        if a and i < STRIP_NIGHTS:
+            night["atom"]["cells"] = {c["case"]: atom_brief(c) for c in a["cells"]}
         nights.append(night)
     return {"schema_version": SCHEMA_VERSION, "generated_at": docs[0]["generated_at"] if docs else None,
             "nights": nights}
@@ -420,7 +515,7 @@ def collect(run_dirs, out):
         except (ParseError, OSError) as e:
             skipped.append((run_dir, str(e)))
             continue
-        path = os.path.join(out, "history", f"{doc['run']['date']}.json")
+        path = os.path.join(out, "history", f"{night_date(doc)}.json")
         if write(path, dump(doc)):
             wrote.append(path)
     dates = history_dates(out)
@@ -441,19 +536,60 @@ def collect(run_dirs, out):
     return wrote, skipped
 
 
+def check_atom(atom):
+    """What's wrong with a night's ATOM run."""
+    if not isinstance(atom, dict):
+        return ["atom is not an object"]
+    p = []
+    if not NIGHTLY.fullmatch(str(atom.get("date"))):
+        p.append(f"atom.date {atom.get('date')!r} is not YYYY-MM-DD")
+    cells = atom.get("cells")
+    if not isinstance(cells, list):
+        return p + ["atom.cells is not a list"]
+    counts, seen = {k: 0 for k in ATOM_COUNT_KEYS}, set()
+    for c in cells:
+        if not isinstance(c, dict) or not isinstance(c.get("case"), str):
+            p.append(f"ATOM cell {c!r} has no case")
+            continue
+        name = f"ATOM {c['case']}"
+        if c.get("verdict") not in ATOM_VERDICTS:
+            p.append(f"{name}: verdict {c.get('verdict')!r} is not one of {', '.join(ATOM_VERDICTS)}")
+            continue
+        counts[ATOM_COUNT_KEYS[ATOM_VERDICTS.index(c["verdict"])]] += 1
+        if c["case"] in seen:
+            p.append(f"{name} is listed twice")
+        seen.add(c["case"])
+        for k in ("strict", "flexible", "threshold"):
+            if c.get(k) is not None and not isinstance(c[k], (int, float)):
+                p.append(f"{name}: {k} {c[k]!r} is not a number")
+    if atom.get("counts") != counts:
+        p.append(f"atom.counts {atom.get('counts')} don't match the cells {counts}")
+    if atom.get("total") != len(cells):
+        p.append(f"atom.total {atom.get('total')} is not the {len(cells)} cells")
+    return p
+
+
 def check_doc(doc):
     """What's wrong with one night's document."""
     p = []
     if not isinstance(doc, dict) or doc.get("schema_version") != SCHEMA_VERSION:
         return [f"schema_version is not {SCHEMA_VERSION}"]
-    run = doc.get("run") if isinstance(doc.get("run"), dict) else {}
-    if not NIGHTLY.fullmatch(str(run.get("date"))):
-        p.append(f"run.date {run.get('date')!r} is not YYYY-MM-DD")
-    if run.get("state") not in STATES:
-        p.append(f"run.state {run.get('state')!r} is not one of {', '.join(STATES)}")
+    run, atom = doc.get("run"), doc.get("atom")
+    if run is None and atom is None:
+        return ["run and atom are both null"]
+    if run is not None:
+        run = run if isinstance(run, dict) else {}
+        if not NIGHTLY.fullmatch(str(run.get("date"))):
+            p.append(f"run.date {run.get('date')!r} is not YYYY-MM-DD")
+        if run.get("state") not in STATES:
+            p.append(f"run.state {run.get('state')!r} is not one of {', '.join(STATES)}")
+    if atom is not None:
+        p += check_atom(atom)
     cells = doc.get("cells")
     if not isinstance(cells, list):
         return p + ["cells is not a list"]
+    if run is None and cells:
+        p.append("run is null, but there are cells")
     models, layouts = doc.get("models") or [], doc.get("layouts") or []
     counts, seen = {k: 0 for k in COUNT_KEYS}, set()
     for c in cells:
@@ -496,14 +632,25 @@ def check_index(index, dates):
     if listed != dates:
         p.append(f"nights {listed} are not the history files {dates}, newest first")
     for n in nights:
-        counts = n.get("counts") or {}
+        counts, atom = n.get("counts") or {}, n.get("atom")
         if set(counts) != set(COUNT_KEYS) or sum(counts.values()) != n.get("total"):
             p.append(f"{n.get('date')}: counts {counts} don't add up to total {n.get('total')}")
-        if n.get("state") not in STATES:
+        if n.get("state") not in STATES and not (n.get("state") is None and atom):
             p.append(f"{n.get('date')}: state {n.get('state')!r} is not one of {', '.join(STATES)}")
         for k, v in (n.get("cells") or {}).items():
             if str(v).split(" ")[0] not in VERDICTS:
                 p.append(f"{n.get('date')} {k}: {v!r} doesn't start with a verdict")
+        if atom is None:
+            continue
+        if not isinstance(atom, dict):
+            p.append(f"{n.get('date')}: atom is not an object")
+            continue
+        counts = atom.get("counts") or {}
+        if set(counts) != set(ATOM_COUNT_KEYS) or sum(counts.values()) != atom.get("total"):
+            p.append(f"{n.get('date')}: atom.counts {counts} don't add up to atom.total {atom.get('total')}")
+        for k, v in (atom.get("cells") or {}).items():
+            if str(v).split(" ")[0] not in ATOM_VERDICTS:
+                p.append(f"{n.get('date')} ATOM {k}: {v!r} doesn't start with a verdict")
     return p
 
 
@@ -539,10 +686,10 @@ def check_dir(out):
         if doc is not None:
             docs[f[:-5]] = doc
             p += [f"history/{f}: {x}" for x in check_doc(doc)]
-            run = doc.get("run") if isinstance(doc, dict) else None
-            date = run.get("date") if isinstance(run, dict) else None
-            if date != f[:-5]:
-                p.append(f"history/{f}: run.date is {date!r}")
+            for part in ("run", "atom"):
+                d = doc.get(part) if isinstance(doc, dict) else None
+                if isinstance(d, dict) and d.get("date") != f[:-5]:
+                    p.append(f"history/{f}: {part}.date is {d.get('date')!r}")
     dates = sorted(docs, reverse=True)
     if not dates:
         return p + ["no history/<date>.json"]
@@ -564,7 +711,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--out", help="the data directory, data/crusoe-vllm-di-nightly of the dashboard")
     ap.add_argument("--check", metavar="DIR", help="validate DIR and write nothing")
-    ap.add_argument("runs", nargs="*", metavar="RUN_DIR", help="nightly run directories, named YYYY-MM-DD")
+    ap.add_argument("runs", nargs="*", metavar="RUN_DIR",
+                    help="nightly run directories, named YYYY-MM-DD, with ATOM's in atomesh/ next to them")
     args = ap.parse_args(argv)
     if args.check:
         problems = check_dir(args.check)

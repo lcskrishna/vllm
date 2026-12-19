@@ -1,0 +1,24 @@
+{
+ "started": "2026-12-05 01:45",
+ "commit": "a1b2c3d Run ATOMesh cells nightly on Crusoe from an outside host",
+ "image": "rocm/atom-dev@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+ "cells": [
+  {
+   "case": "kimi-k3-mxfp4-1p1d-tp8-moriio-gsm8k",
+   "job": "389900",
+   "log_root": "/shared_nfs/csrikris/atomesh_logs/kimi-k3-mxfp4-kimi-k3-mxfp4-1p1d-tp8-moriio-gsm8k-accuracy-local-20261204201633",
+   "state": "COMPLETED",
+   "exit_code": "0:0",
+   "scores": {
+    "exact_match,strict-match": 0.925,
+    "exact_match,flexible-extract": 0.93
+   },
+   "verdict": "PASS"
+  },
+  {
+   "case": "kimi-k3-mxfp4-2p2d-dpa16-ep16-ll-moriio-gsm8k",
+   "verdict": "NOT RUN",
+   "note": "no room in the node budget"
+  }
+ ]
+}

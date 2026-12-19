@@ -14,3 +14,4 @@ test/drive_t.py
 __pycache__/
 !test/dashboard/*/summary.md
 !test/dashboard/*/results.tsv
+!test/dashboard/atomesh/*/summary.md

@@ -1,5 +1,7 @@
 """collect.py and publish.sh, on copies of two nightlies in dashboard/: 2026-12-06,
 finished, and 2026-12-07, in progress, with the benchmark numbers blanked out.
+dashboard/atomesh/ has two ATOM nightlies with made-up results: 2026-12-07, and
+2026-12-05, a night without the matrix run.
 Runs under pytest, or on its own: python3 test_dashboard.py"""
 import json
 import os
@@ -52,6 +54,16 @@ def edit(path, old, new):
     assert old in text, (path, old)
     with open(path, "w") as f:
         f.write(text.replace(old, new))
+
+
+def atom_copy(runs, date, as_date=None):
+    """Copy the ATOM nightly of date into runs/atomesh/, moved to as_date if given; where it went."""
+    dest = os.path.join(runs, "atomesh", as_date or date)
+    shutil.copytree(os.path.join(FIXTURES, "atomesh", date), dest)
+    if as_date:
+        for name in ("result.json", "summary.md"):
+            edit(os.path.join(dest, name), date, as_date)
+    return dest
 
 
 def files(top):
@@ -234,6 +246,108 @@ def test_notes_are_cleaned():
     assert len(long) == 200 and long.endswith("...")
 
 
+def test_atom_run_joins_its_night():
+    doc = collect.collect_run(night("2026-12-07"))
+    atom = doc["atom"]
+    assert (atom["date"], atom["started"], atom["updated"]) == ("2026-12-07", "2026-12-07T04:42:00Z", "2026-12-07T09:35:00Z")
+    # ATOM's last cell ended after the matrix last updated summary.md.
+    assert (doc["generated_at"], doc["run"]["updated"]) == ("2026-12-07T09:35:00Z", "2026-12-07T09:04:00Z")
+    assert atom["commit"] == "a1b2c3d Run ATOMesh cells nightly on Crusoe from an outside host"
+    assert (atom["counts"], atom["total"]) == ({"pass": 1, "fail": 1, "not_run": 0}, 2)
+    tp8, ep16 = atom["cells"]
+    assert (tp8["model"], tp8["topology"], tp8["connector"]) == ("Kimi-K3-MXFP4", "1P1D TP8", "MoRI IO")
+    assert (tp8["verdict"], tp8["strict"], tp8["flexible"], tp8["threshold"], tp8["job"], tp8["note"]) == (
+        "PASS", 0.935, 0.9375, 0.9, 391100, None)
+    assert (tp8["state"], tp8["exit_code"]) == ("COMPLETED", "0:0")
+    assert tp8["log"].endswith("-1p1d-tp8-moriio-gsm8k-accuracy-local-20261207044217/slurm_job-391100")
+    assert (ep16["topology"], ep16["verdict"], ep16["flexible"], ep16["note"]) == (
+        "2P2D DPA16 EP16 LL", "FAIL", 0.825, "exact_match,flexible-extract 0.8250 below 0.9")
+    assert collect.check_doc(doc) == []
+    assert collect.collect_run(night("2026-12-06"))["atom"] is None
+
+
+def test_night_with_only_an_atom_run():
+    doc = collect.collect_run(night("2026-12-05"))
+    assert (doc["run"], doc["total"], doc["models"], doc["layouts"], doc["cells"]) == (None, 0, [], [], [])
+    assert doc["counts"] == dict.fromkeys(collect.COUNT_KEYS, 0)
+    atom = doc["atom"]
+    # Started 01:45 IST, the day before in UTC.
+    assert (atom["started"], doc["generated_at"]) == ("2026-12-04T20:15:00Z", "2026-12-04T22:50:00Z")
+    assert atom["counts"] == {"pass": 1, "fail": 0, "not_run": 1}
+    ep16 = atom["cells"][1]
+    assert (ep16["verdict"], ep16["job"], ep16["log"], ep16["strict"], ep16["note"]) == (
+        "NOT_RUN", None, None, None, "no room in the node budget")
+    assert collect.check_doc(doc) == []
+
+
+def test_atom_runs_that_dont_parse_are_skipped():
+    with tempfile.TemporaryDirectory() as tmp:
+        runs = runs_copy(tmp, "2026-12-07")
+        result = os.path.join(atom_copy(runs, "2026-12-07"), "result.json")
+        run_dir, out = os.path.join(runs, "2026-12-07"), os.path.join(tmp, "out")
+        with open(result) as f:
+            text = f.read()
+        # Cut short as crusoe_nightly.py rewrites it, a verdict it doesn't write, and the wrong night.
+        for broken, why in ((text[:100], "ATOM result.json is not JSON"),
+                            (text.replace('"PASS"', '"MAYBE"'), "verdict 'MAYBE' is not PASS, FAIL or NOT RUN"),
+                            (text.replace('"2026-12-07 10:12"', '"2026-12-06 10:12"'), "started on another day")):
+            with open(result, "w") as f:
+                f.write(broken)
+            assert why in collect.collect([run_dir], out)[1][0][1]
+            assert collect.main(["--out", out, run_dir]) == 1
+        assert collect.history_dates(out) == []
+        # Until its first cell ends, crusoe_nightly.py has written nothing.
+        os.remove(result)
+        assert collect.collect([run_dir], out)[1] == []
+        with open(os.path.join(out, "latest.json")) as f:
+            assert json.load(f)["atom"] is None
+        os.makedirs(os.path.join(runs, "atomesh", "2026-12-08"))
+        assert collect.main(["--out", out, os.path.join(runs, "2026-12-08")]) == 0
+
+
+def test_atom_in_the_history_index():
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "out")
+        collect.collect([night("2026-12-05"), night("2026-12-06"), night("2026-12-07")], out)
+        with open(os.path.join(out, "history", "index.json")) as f:
+            nights = json.load(f)["nights"]
+        assert [(n["date"], n["state"], n["total"]) for n in nights] == [
+            ("2026-12-07", "in_progress", 27), ("2026-12-06", "finished", 27), ("2026-12-05", None, 0)]
+        assert nights[0]["atom"] == {"total": 2, "counts": {"pass": 1, "fail": 1, "not_run": 0}, "cells": {
+            "kimi-k3-mxfp4-1p1d-tp8-moriio-gsm8k": "PASS 0.9375",
+            "kimi-k3-mxfp4-2p2d-dpa16-ep16-ll-moriio-gsm8k": "FAIL 0.8250"}}
+        assert nights[1]["atom"] is None and nights[2]["cells"] == {}
+        assert nights[2]["atom"]["cells"]["kimi-k3-mxfp4-2p2d-dpa16-ep16-ll-moriio-gsm8k"] == "NOT_RUN"
+        assert collect.check_dir(out) == []
+
+
+def test_check_dir_reports_atom_problems():
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "out")
+        collect.collect([night("2026-12-05"), night("2026-12-07")], out)
+
+        def change(date, how):
+            path = os.path.join(out, "history", f"{date}.json")
+            with open(path) as f:
+                doc = json.load(f)
+            how(doc)
+            with open(path, "w") as f:
+                f.write(collect.dump(doc))
+
+        def cells(doc):
+            doc["atom"]["cells"][0]["verdict"] = "NOT RUN"
+            doc["atom"]["cells"][1]["flexible"] = "0.8"
+            doc["atom"]["date"] = "2026-12-06"
+
+        change("2026-12-07", cells)
+        change("2026-12-05", lambda doc: doc.update(atom=None))
+        problems = collect.check_dir(out)
+        for want in ("verdict 'NOT RUN' is not one of PASS, FAIL, NOT_RUN", "flexible '0.8' is not a number",
+                     "atom.counts", "history/2026-12-07.json: atom.date is '2026-12-06'",
+                     "history/2026-12-05.json: run and atom are both null"):
+            assert any(want in p for p in problems), (want, problems)
+
+
 def test_publish_pushes_only_the_data_folder():
     with tempfile.TemporaryDirectory() as tmp:
         bare = remote(tmp)
@@ -301,6 +415,31 @@ def test_publish_retries_a_rejected_push():
         assert p.returncode == 1 and "gave up" in p.stdout, p.stdout + p.stderr
         assert subjects(bare)[:4] == ["someone else's commit"] * 3 + [
             "data: crusoe-vllm-di-nightly 2026-12-07 in_progress 2/27 passed"]
+
+
+def test_publish_takes_atom_runs_and_nights_with_only_one():
+    with tempfile.TemporaryDirectory() as tmp:
+        bare = remote(tmp)
+        runs = runs_copy(tmp, "2026-12-06", "2026-12-07")
+        atom_copy(runs, "2026-12-07")
+        p = publish(tmp, runs)
+        assert p.returncode == 0, p.stdout + p.stderr
+        assert subjects(bare)[0] == "data: crusoe-vllm-di-nightly 2026-12-07 in_progress 2/27 passed, ATOM 1/2 passed"
+
+        # A newer night that has only ATOM's directory is one of the two newest.
+        atom = atom_copy(runs, "2026-12-05", "2026-12-08")
+        p = publish(tmp, runs)
+        assert p.returncode == 0, p.stdout + p.stderr
+        assert subjects(bare)[0] == "data: crusoe-vllm-di-nightly 2026-12-08 ATOM 1/2 passed"
+        assert changed(bare) == [f"{DATA}/history/2026-12-08.json", f"{DATA}/history/index.json", f"{DATA}/latest.json"]
+        p = publish(tmp, runs)
+        assert p.returncode == 0 and "nothing changed" in p.stdout, p.stdout + p.stderr
+
+        edit(os.path.join(atom, "result.json"), '"verdict": "NOT RUN"', '"verdict": "FAIL"')
+        p = publish(tmp, runs)
+        assert p.returncode == 0, p.stdout + p.stderr
+        assert changed(bare) == [f"{DATA}/history/2026-12-08.json", f"{DATA}/history/index.json", f"{DATA}/latest.json"]
+        assert len(subjects(bare)) == 4
 
 
 def test_publish_refuses_files_outside_the_data_folder():

@@ -3,9 +3,10 @@
 # on the Crusoe-vLLM-DI-nightly tab of AI-Frameworks-Dashboard's DI CI page. cron
 # runs it every hour and nightly.sh once more when a run ends.
 #
-# collect.py turns the two newest nightly directories in RUNS_DIR (YYYY-MM-DD; all
-# of them with --backfill) into data/crusoe-vllm-di-nightly/ of a sparse, blobless
-# clone of the dashboard, which is committed and pushed straight to its main.
+# collect.py turns the two newest nights (all of them with --backfill) into
+# data/crusoe-vllm-di-nightly/ of a sparse, blobless clone of the dashboard, which
+# is committed and pushed straight to its main. A night is a YYYY-MM-DD directory
+# in RUNS_DIR, in RUNS_DIR/atomesh (the ATOM nightly's), or in both.
 # Only that folder is ever staged, nothing from the dashboard repo runs here, and
 # a publish that changes nothing makes no commit. A rejected push is redone on top
 # of the new main, 3 tries in all. --dry-run prints the change and pushes nothing.
@@ -48,8 +49,11 @@ main() {
     export GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes -o ConnectTimeout=20}"
 
     local -a nights
-    mapfile -t nights < <(find "${runs}" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended \
-        -regex '.*/[0-9]{4}-[0-9]{2}-[0-9]{2}' | sort)
+    local night
+    while read -r night; do
+        nights+=("${runs}/${night}")
+    done < <(find "${runs}" "${runs}/atomesh" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended \
+        -regex '.*/[0-9]{4}-[0-9]{2}-[0-9]{2}' -printf '%f\n' 2> /dev/null | sort -u)
     (( backfill || ${#nights[@]} <= 2 )) || nights=("${nights[@]: -2}")
     (( ${#nights[@]} )) || { say "no nightly run directories in ${runs}"; exit 0; }
 
@@ -98,8 +102,10 @@ main() {
         fi
         git -C "${clone}" config user.email > /dev/null \
             || { say "set user.name and user.email in ${clone}, or MX_DASH_NAME and MX_DASH_EMAIL when it is made"; exit 1; }
-        msg="$(python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); r = d["run"]
-print("%s %s %d/%d passed" % (r["date"], r["state"], d["counts"]["pass"], d["total"]))' "${clone}/${DIR}/latest.json")"
+        msg="$(python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); r, a = d["run"], d.get("atom")
+parts = ["%s %d/%d passed" % (r["state"], d["counts"]["pass"], d["total"])] if r else []
+parts += ["ATOM %d/%d passed" % (a["counts"]["pass"], a["total"])] if a else []
+print((r or a)["date"], ", ".join(parts))' "${clone}/${DIR}/latest.json")"
         (( ! backfill )) || msg="backfill of ${#nights[@]} nightlies, through ${msg}"
         git -C "${clone}" commit -q -m "data: crusoe-vllm-di-nightly ${msg}"
         if timeout 5m git -C "${clone}" push -q origin "HEAD:${branch}"; then
